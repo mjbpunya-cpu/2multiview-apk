@@ -1,0 +1,12 @@
+{
+  "appId": "com.multiview.youtube",
+  "appName": "YouTube Multi View",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true
+  }
+}
