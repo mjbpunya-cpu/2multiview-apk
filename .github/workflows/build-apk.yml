@@ -1,0 +1,54 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install & Generate Android Project
+        run: |
+          npm install
+          npx cap add android
+          python3 - <<'PY'
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              xml = f.read()
+          if "android.permission.INTERNET" not in xml:
+              xml = xml.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
+          if "android.permission.WAKE_LOCK" not in xml:
+              xml = xml.replace("<application", '<uses-permission android:name="android.permission.WAKE_LOCK" />\n    <application', 1)
+          if 'android:screenOrientation=' not in xml:
+              xml = xml.replace('android:name=".MainActivity"', 'android:name=".MainActivity" android:screenOrientation="sensorLandscape"', 1)
+          if 'android:hardwareAccelerated=' not in xml:
+              xml = xml.replace("<application", '<application android:hardwareAccelerated="true"', 1)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(xml)
+          PY
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-multiview-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
