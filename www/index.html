@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>YouTube Multi View — Android WebView</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1117; color: #f1f5f9; min-height: 100vh; display: flex; flex-direction: column; }
+    header { background: #171a23; border-bottom: 1px solid #2a3040; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    h1 { font-size: 16px; font-weight: 700; }
+    .badge { font-size: 11px; background: #ef4444; color: #fff; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .controls, .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    button, select, input, textarea { font: inherit; font-size: 12px; border-radius: 8px; border: 1px solid #334155; background: #1e2433; color: #f8fafc; padding: 6px 10px; }
+    button { cursor: pointer; font-weight: 600; }
+    button.active, button.primary { background: #ef4444; border-color: #ef4444; color: #fff; }
+    button.toggle-on { background: #16a34a; border-color: #16a34a; color: #fff; }
+    .panel { background: #141821; border-bottom: 1px solid #262c3a; padding: 10px 12px; display: grid; gap: 8px; }
+    .panel.hidden { display: none; }
+    textarea { width: 100%; min-height: 76px; resize: vertical; line-height: 1.4; }
+    .row input { flex: 1; min-width: 130px; }
+    .hint { font-size: 11px; color: #94a3b8; }
+    main { flex: 1; display: grid; gap: 6px; padding: 6px; background: #0b0d12; min-height: 60vh; }
+    .grid-1 { grid-template-columns: 1fr; }
+    .grid-2 { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: repeat(3, 1fr); }
+    .grid-4 { grid-template-columns: repeat(4, 1fr); }
+    @media (max-width: 640px) and (orientation: portrait) { .grid-3, .grid-4 { grid-template-columns: repeat(2, 1fr); } }
+    .slot { background: #141821; border: 1px solid #262c3a; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-height: 180px; }
+    .slot-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 6px; background: #1b2030; font-size: 11px; }
+    .slot-bar a, .slot-bar button { font-size: 10px; padding: 3px 6px; border-radius: 6px; text-decoration: none; color: #f8fafc; background: #283148; border: 1px solid #3b4766; }
+    .slot iframe { width: 100%; flex: 1; border: 0; min-height: 150px; background: #000; }
+    .slot.fullscreen { position: fixed; inset: 0; z-index: 999; border-radius: 0; min-height: 100vh; }
+    .empty { flex: 1; display: flex; align-items: center; justify-content: center; color: #64748b; font-size: 12px; padding: 12px; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-row">
+      <h1>YouTube Multi View</h1>
+      <span class="badge">Android Grid Ready</span>
+    </div>
+    <div class="controls">
+      <button data-grid="1">1x1</button>
+      <button data-grid="2" class="active">2x2</button>
+      <button data-grid="3">3x3</button>
+      <button data-grid="4">4x4</button>
+      <button id="btnEmbed">Embed: youtube.com</button>
+      <button id="btnMute" class="toggle-on">Mute All: ON</button>
+      <button id="btnPanel">Input & Preset</button>
+      <button id="btnClear">Clear All</button>
+    </div>
+  </header>
+  <section id="controlPanel" class="panel">
+    <textarea id="urlInput" placeholder="Tempel banyak URL / Video ID YouTube (1 per baris)"></textarea>
+    <div class="row">
+      <button id="btnLoad" class="primary">Load Grid</button>
+      <span id="slotHint" class="hint">Maks 4 slot</span>
+    </div>
+    <div class="row">
+      <input id="presetName" type="text" placeholder="Nama preset URL" />
+      <button id="btnSavePreset">Simpan</button>
+      <select id="presetSelect"><option value="">-- Pilih preset --</option></select>
+      <button id="btnLoadPreset">Muat</button>
+      <button id="btnDeletePreset">Hapus</button>
+    </div>
+  </section>
+  <main id="grid" class="grid-2"></main>
+  <script>
+    const STORAGE_KEY = "yt_multiview_presets_v1";
+    let gridSize = 2, muteAll = true, useNoCookie = false, currentIds = [];
+    const gridEl = document.getElementById("grid"), urlInput = document.getElementById("urlInput");
+    const slotHint = document.getElementById("slotHint"), btnMute = document.getElementById("btnMute");
+    const btnEmbed = document.getElementById("btnEmbed"), controlPanel = document.getElementById("controlPanel");
+    const presetName = document.getElementById("presetName"), presetSelect = document.getElementById("presetSelect");
+    function extractVideoId(line) {
+      const raw = line.trim();
+      if (!raw) return null;
+      if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
+      try {
+        const u = new URL(raw);
+        if (u.hostname.includes("youtu.be")) { const id = u.pathname.replace("/", "").slice(0, 11); return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null; }
+        const v = u.searchParams.get("v");
+        if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+        const parts = u.pathname.split("/").filter(Boolean);
+        const idx = parts.findIndex(p => ["embed", "shorts", "live"].includes(p));
+        if (idx !== -1 && parts[idx + 1]) { const id = parts[idx + 1].slice(0, 11); return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null; }
+      } catch (_) {}
+      return null;
+    }
+    const maxSlots = () => gridSize * gridSize;
+    const buildEmbedUrl = (id) => `https://${useNoCookie ? "https://youtube-nocookie.com" : "https://youtube.com"}/embed/${id}?autoplay=1&mute=${muteAll ? 1 : 0}&playsinline=1&rel=0&enablejsapi=1`;
+    function renderGrid() {
+      const total = maxSlots();
+      slotHint.textContent = `Maks ${total} slot`;
+      gridEl.className = `grid-${gridSize}`;
+      gridEl.innerHTML = "";
+      for (let i = 0; i < total; i++) {
+        const id = currentIds[i], card = document.createElement("div");
+        card.className = "slot";
+        if (!id) { card.innerHTML = `<div class="empty">Slot #${i + 1} kosong</div>`; gridEl.appendChild(card); continue; }
+        const bar = document.createElement("div");
+        bar.className = "slot-bar";
+        bar.innerHTML = `<span>#${i + 1} • ${id}</span>`;
+        const actions = document.createElement("div");
+        actions.className = "row";
+        const fullBtn = document.createElement("button");
+        fullBtn.textContent = "Layar Penuh";
+        fullBtn.onclick = () => { const isFull = card.classList.toggle("fullscreen"); fullBtn.textContent = isFull ? "Tutup" : "Layar Penuh"; };
+        const openLink = document.createElement("a");
+        openLink.href = `https://youtube.com{id}`;
+        openLink.target = "_blank"; openLink.rel = "noopener noreferrer"; openLink.textContent = "Buka di YouTube";
+        actions.append(fullBtn, openLink); bar.appendChild(actions);
+        const iframe = document.createElement("iframe");
+        iframe.src = buildEmbedUrl(id);
+        iframe.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+        iframe.allowFullscreen = true;
+        card.append(bar, iframe); gridEl.appendChild(card);
+      }
+    }
+    const getPresets = () => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch (_) { return {}; } };
+    function refreshPresets() {
+      const presets = getPresets();
+      presetSelect.innerHTML = `<option value="">-- Pilih preset --</option>`;
+      Object.keys(presets).sort().forEach(name => { const opt = document.createElement("option"); opt.value = name; opt.textContent = name; presetSelect.appendChild(opt); });
+    }
+    document.querySelectorAll("button[data-grid]").forEach(btn => {
+      btn.onclick = () => { document.querySelectorAll("button[data-grid]").forEach(b => b.classList.remove("active")); btn.classList.add("active"); gridSize = Number(btn.dataset.grid); renderGrid(); };
+    });
+    btnMute.onclick = () => { muteAll = !muteAll; btnMute.textContent = `Mute All: ${muteAll ? "ON" : "OFF"}`; btnMute.classList.toggle("toggle-on", muteAll); renderGrid(); };
+    btnEmbed.onclick = () => { useNoCookie = !useNoCookie; btnEmbed.textContent = `Embed: ${useNoCookie ? "youtube-nocookie.com" : "youtube.com"}`; renderGrid(); };
+    document.getElementById("btnPanel").onclick = () => controlPanel.classList.toggle("hidden");
+    document.getElementById("btnLoad").onclick = () => { currentIds = urlInput.value.split(/\r?\n/).map(extractVideoId).filter(Boolean).slice(0, maxSlots()); renderGrid(); };
+    document.getElementById("btnClear").onclick = () => { urlInput.value = ""; currentIds = []; renderGrid(); };
+    document.getElementById("btnSavePreset").onclick = () => {
+      const name = presetName.value.trim();
+      if (!name || !urlInput.value.trim()) return;
+      const presets = getPresets(); presets[name] = { gridSize, text: urlInput.value.trim() };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(presets)); presetName.value = ""; refreshPresets(); presetSelect.value = name;
+    };
+    document.getElementById("btnLoadPreset").onclick = () => {
+      const name = presetSelect.value, presets = getPresets();
+      if (!name || !presets[name]) return;
+      urlInput.value = presets[name].text; gridSize = presets[name].gridSize || 2;
+      document.querySelectorAll("button[data-grid]").forEach(b => b.classList.toggle("active", Number(b.dataset.grid) === gridSize));
+      currentIds = urlInput.value.split(/\r?\n/).map(extractVideoId).filter(Boolean).slice(0, maxSlots()); renderGrid();
+    };
+    document.getElementById("btnDeletePreset").onclick = () => {
+      const name = presetSelect.value, presets = getPresets();
